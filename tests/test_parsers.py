@@ -159,6 +159,11 @@ VOCAB = {
     "<|tools_suffix|>": 73,
 }
 CALL = '<|tools_prefix|>[{"get_weather": {"city": "Bern"}}]<|tools_suffix|>'
+# Forced calls (tool_choice "required" or a named tool): vLLM constrains the
+# output to JSON once reasoning has ended and reads the content back as JSON.
+REQUIRED_JSON = '[{"name": "get_weather", "parameters": {"city": "Bern"}}]'
+NAMED_JSON = '{"city": "Bern"}'
+NAMED_CHOICE = {"type": "function", "function": {"name": "get_weather"}}
 # Prompt endings, as token ids.
 PROMPT_NEW_TURN = [65, 66]  # released template, or thinking off
 PROMPT_THINKING_OPEN = [65, 66, 32]  # template opens the thinking section
@@ -345,12 +350,7 @@ def test_streamed_unclosed_answer_after_tool_reaches_content_when_prompt_opened_
 
 
 # ---- forced tool calls (tool_choice "required" or a named tool) ----
-# vLLM constrains the output to JSON once reasoning has ended and reads the
-# content back as JSON, so the content must not carry the Apertus call markers.
-
-REQUIRED_JSON = '[{"name": "get_weather", "parameters": {"city": "Bern"}}]'
-NAMED_JSON = '{"city": "Bern"}'
-NAMED_CHOICE = {"type": "function", "function": {"name": "get_weather"}}
+# The constants live with the other statics at the top of the file.
 
 
 def _forced(tool_choice, **kwargs):

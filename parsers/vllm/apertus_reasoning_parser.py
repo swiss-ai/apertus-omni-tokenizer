@@ -121,14 +121,16 @@ def _forced_tool_call(request) -> bool:
     return choice is not None and choice not in ("auto", "none")
 
 
-def _call_json(content):
-    """The JSON of a forced call, without the Apertus call markers."""
-    content = (content or "").strip()
-    if content.startswith(TOOLS_PREFIX):
-        content = content[len(TOOLS_PREFIX) :]
-    if content.endswith(TOOLS_SUFFIX):
-        content = content[: -len(TOOLS_SUFFIX)]
-    return content.strip() or None
+def _call_json(content: str | None) -> str | None:
+    """The JSON of a forced call: everything from ``<|tools_prefix|>`` on,
+    without the call markers. Text before the marker is dropped -- vLLM
+    discards the content of a forced call anyway, but the arguments must be
+    the JSON alone. Marker-free content passes through unchanged."""
+    before, marker, after = (content or "").partition(TOOLS_PREFIX)
+    text = (after if marker else before).strip()
+    if text.endswith(TOOLS_SUFFIX):
+        text = text[: -len(TOOLS_SUFFIX)].strip()
+    return text or None
 
 
 def _after_tool(request) -> bool:
@@ -196,16 +198,19 @@ class ApertusReasoningParser(BaseThinkingReasoningParser):
 
     # ---- non-streaming ----
 
-    def extract_reasoning(self, model_output, request):
+    def extract_reasoning(
+        self, model_output: str, request: "ChatCompletionRequest | ResponsesRequest"
+    ) -> tuple[str | None, str | None]:
         reasoning, content = self._split(model_output, request)
         if _forced_tool_call(request):
             # The model writes <|tools_prefix|> before the constrained JSON
             # (the constraint starts where reasoning ends); vLLM needs the JSON.
-            index = (content or "").find(TOOLS_PREFIX)
-            content = _call_json(content[index:]) if index >= 0 else content
+            content = _call_json(content)
         return reasoning, content
 
-    def _split(self, model_output, request):
+    def _split(
+        self, model_output: str, request: "ChatCompletionRequest | ResponsesRequest"
+    ) -> tuple[str | None, str | None]:
         start, end = self.start_token, self.end_token
         opened_here = start in model_output
         if not opened_here and self.open_from_prompt:
