@@ -15,6 +15,17 @@ text before ``<|tools_prefix|>`` is reasoning and the call is content, so the
 tool parser sees it (problem 4 of the issue). In streaming, ``<|tools_prefix|>``
 ends the reasoning phase like the end token does.
 
+Forced tool calls. With ``tool_choice`` "required" or a named tool, vLLM
+constrains the output to JSON once reasoning has ended and reads the content
+back as JSON, without the tool parser. The model writes ``<|tools_prefix|>``
+first (that is what ends reasoning here), so for these requests
+``extract_reasoning`` returns the JSON alone, without
+``<|tools_prefix|>``/``<|tools_suffix|>``. Otherwise "required" returns no call
+and a named call gets the marker in its arguments. Non-streaming only: the
+streaming methods do not get the request, and ``adjust_request`` runs on another
+parser instance (the renderer's), so a streamed named call still carries the
+marker in its arguments.
+
 Independent of the chat template. A template may leave the thinking section open
 at the end of the prompt (``enable_thinking`` in the patched 1.5 template) or not
 (the released template). The parser never guesses this from the request; it uses
@@ -57,6 +68,7 @@ except ImportError:
 
 INNER_PREFIX, INNER_SUFFIX = "<|inner_prefix|>", "<|inner_suffix|>"
 TOOLS_PREFIX = "<|tools_prefix|>"
+TOOLS_SUFFIX = "<|tools_suffix|>"
 # A turn boundary after the last reasoning start means the prompt is not inside
 # a thinking section (e.g. "<|assistant_start|>" with thinking off).
 TURN_MARKERS = (
@@ -70,6 +82,26 @@ TURN_MARKERS = (
 
 def _get(message, key):
     return message.get(key) if isinstance(message, dict) else getattr(message, key, None)
+
+
+def _forced_tool_call(request) -> bool:
+    """``tool_choice`` is "required" or names a tool. vLLM then constrains the
+    output to JSON and reads the content back as JSON, not through the tool
+    parser, so the content must be the JSON alone."""
+    choice = _get(request, "tool_choice")
+    return choice is not None and choice not in ("auto", "none")
+
+
+def _call_json(content: str | None) -> str | None:
+    """The JSON of a forced call: everything from ``<|tools_prefix|>`` on,
+    without the call markers. Text before the marker is dropped -- vLLM
+    discards the content of a forced call anyway, but the arguments must be
+    the JSON alone. Marker-free content passes through unchanged."""
+    before, marker, after = (content or "").partition(TOOLS_PREFIX)
+    text = (after if marker else before).strip()
+    if text.endswith(TOOLS_SUFFIX):
+        text = text[: -len(TOOLS_SUFFIX)].strip()
+    return text or None
 
 
 def _after_tool(request) -> bool:
@@ -133,7 +165,19 @@ class ApertusReasoningParser(BaseThinkingReasoningParser):
 
     # ---- non-streaming ----
 
-    def extract_reasoning(self, model_output, request):
+    def extract_reasoning(
+        self, model_output: str, request: "ChatCompletionRequest | ResponsesRequest"
+    ) -> tuple[str | None, str | None]:
+        reasoning, content = self._split(model_output, request)
+        if _forced_tool_call(request):
+            # The model writes <|tools_prefix|> before the constrained JSON
+            # (the constraint starts where reasoning ends); vLLM needs the JSON.
+            content = _call_json(content)
+        return reasoning, content
+
+    def _split(
+        self, model_output: str, request: "ChatCompletionRequest | ResponsesRequest"
+    ) -> tuple[str | None, str | None]:
         start, end = self.start_token, self.end_token
         opened_here = start in model_output
         if not opened_here and self.open_from_prompt:
