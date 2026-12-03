@@ -82,7 +82,8 @@ separately (vLLM releases vs. model repos), so the parser works with every 1.5
 template: the released one, the one with the #1134 fixes, and one that opens the
 thinking section in the prompt. It learns whether the prompt left a thinking
 section open from the prompt **token ids** (`set_prompt_token_ids` in recent
-vLLM, `adjust_initial_state_from_prompt` when streaming), never from the request.
+vLLM, `adjust_initial_state_from_prompt` when streaming), never from the request
+(the one exception is below).
 Where vLLM passes neither, output without reasoning tokens is content: a thought
 may show up as content, but an answer or a call is never hidden in `reasoning`.
 
@@ -93,6 +94,18 @@ opened the thinking section, which is only true for a patched template; with
 the released template (or fixes 1-3 only) it returned direct answers as
 `reasoning` with empty `content`. His tolerant tool parser (calls written as
 `<invoke>` XML or `{"name": ..., "arguments": ...}` JSON) is not included yet.
+
+## Structured output with thinking off
+
+vLLM applies a forced tool call (`tool_choice` `"required"` or a named tool)
+and `response_format` only once `is_reasoning_end` is true. After a turn
+boundary the parser normally stays undecided, because the reply may open a
+thinking section. So with thinking off the constraint never started, and the
+model answered in prose when it would not comply on its own. When the request
+has thinking off (the effective `chat_template_kwargs`, request merged with the
+server defaults, has no true `enable_thinking`), a turn boundary counts as
+reasoning ended. This is the one place the parser reads the request: splitting
+reasoning from content still uses only the token ids.
 
 ## `<think>` is not a reasoning delimiter
 
