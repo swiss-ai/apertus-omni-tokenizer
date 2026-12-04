@@ -121,9 +121,7 @@ class ApertusReasoningParser(BaseThinkingReasoningParser):
         self.turn_ids = {self.vocab[t] for t in TURN_MARKERS if t in self.vocab}
         # True only when the prompt token ids show an open thinking section.
         self.open_from_prompt = False
-        # Thinking is off for this request: vLLM hands the effective chat
-        # template kwargs (request merged with the server defaults) to the
-        # parser. Unknown (no kwargs given) stays undecided, as before.
+        # Effective chat_template_kwargs (request + server defaults); None = unknown.
         chat_kwargs = kwargs.get("chat_template_kwargs")
         self.thinking_off = chat_kwargs is not None and not chat_kwargs.get(
             "enable_thinking"
@@ -163,10 +161,6 @@ class ApertusReasoningParser(BaseThinkingReasoningParser):
         (``tool_choice`` required/named, ``response_format``) applies from the
         first token."""
         marker = self._last_marker(input_ids)
-        # With thinking off the prompt ends at a turn boundary and no thinking
-        # section is expected, so reasoning counts as ended from the start.
-        # vLLM then constrains a forced tool call (``tool_choice`` "required"
-        # or a named tool) from the first token, without a prompt change.
         return marker == "closed" or (self.thinking_off and marker == "turn")
 
     def set_prompt_token_ids(self, prompt_token_ids) -> None:
