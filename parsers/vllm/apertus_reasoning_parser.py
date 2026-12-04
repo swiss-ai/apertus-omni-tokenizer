@@ -121,6 +121,11 @@ class ApertusReasoningParser(BaseThinkingReasoningParser):
         self.turn_ids = {self.vocab[t] for t in TURN_MARKERS if t in self.vocab}
         # True only when the prompt token ids show an open thinking section.
         self.open_from_prompt = False
+        # Effective chat_template_kwargs (request + server defaults); None = unknown.
+        chat_kwargs = kwargs.get("chat_template_kwargs")
+        self.thinking_off = chat_kwargs is not None and not chat_kwargs.get(
+            "enable_thinking"
+        )
 
     @property
     def start_token(self) -> str:
@@ -151,8 +156,12 @@ class ApertusReasoningParser(BaseThinkingReasoningParser):
         boundary the reply may still open a thinking section of its own, so the
         stream starts undecided: text is content until a reasoning start appears
         (see ``extract_reasoning_streaming``), and ``<|tools_prefix|>`` hands
-        the rest to the tool parser."""
-        return self._last_marker(input_ids) == "closed"
+        the rest to the tool parser. Exception: when the request has thinking
+        off, a turn boundary counts as ended, so structured output
+        (``tool_choice`` required/named, ``response_format``) applies from the
+        first token."""
+        marker = self._last_marker(input_ids)
+        return marker == "closed" or (self.thinking_off and marker == "turn")
 
     def set_prompt_token_ids(self, prompt_token_ids) -> None:
         # Recent vLLM calls this in both modes before parsing.

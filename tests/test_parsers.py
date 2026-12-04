@@ -189,8 +189,8 @@ def make_parser():
                 del sys.modules[k]
             sys.modules.update(saved)
 
-    def make(prompt_ids=None, vocab=None):
-        parser = mod.ApertusReasoningParser(_FakeTokenizer(vocab))
+    def make(prompt_ids=None, vocab=None, **kwargs):
+        parser = mod.ApertusReasoningParser(_FakeTokenizer(vocab), **kwargs)
         if prompt_ids is not None:
             parser.set_prompt_token_ids(prompt_ids)
         return parser
@@ -283,6 +283,21 @@ def test_prompt_state(make_parser):
         streaming.adjust_initial_state_from_prompt(prompt)
         assert streaming.open_from_prompt is is_open
         assert make_parser(prompt).open_from_prompt is is_open
+
+
+def test_thinking_off_ends_reasoning_at_turn_boundary(make_parser):
+    """With thinking off, vLLM must start structured output (forced tool call,
+    response_format) right away, so reasoning counts as ended after a turn
+    boundary. An open thinking section in the prompt still wins."""
+    off = make_parser(chat_template_kwargs={"enable_thinking": False})
+    assert off.is_reasoning_end(PROMPT_NEW_TURN) is True
+    assert off.is_reasoning_end(PROMPT_AFTER_CLOSED_THINKING) is True
+    assert off.is_reasoning_end(PROMPT_THINKING_OPEN) is False
+    assert off.is_reasoning_end(PROMPT_AFTER_CALL_IN_THINKING) is False
+    assert make_parser(chat_template_kwargs={}).is_reasoning_end(PROMPT_NEW_TURN) is True
+    # Thinking on, or unknown (no kwargs passed): undecided, as before.
+    for kwargs in ({"chat_template_kwargs": {"enable_thinking": True}}, {}):
+        assert make_parser(**kwargs).is_reasoning_end(PROMPT_NEW_TURN) is False
 
 
 def test_streaming_released_template(make_parser):
