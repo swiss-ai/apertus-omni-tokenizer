@@ -1,13 +1,15 @@
-"""Checks for the vLLM parser plugins under ``parsers/vllm/``.
+"""Checks for the vLLM reasoning parser plugin under ``parsers/vllm/``.
+
+The tool parser is vLLM's built-in ``apertus`` parser, so it is not tested here.
 
 Two tiers:
 
-  * Static (always run, no vLLM needed): the files parse, register under
-    ``apertus``, and cover BOTH serving modes -- streaming and non-streaming.
-  * Live (``pytest.importorskip("vllm")``): load the plugins, instantiate them
-    against this repo's tokenizer, and parse a canned tool-call / reasoning
-    string. These run only where vLLM is installed (the serving image / a dev
-    box); they skip cleanly in a tokenizer-only environment.
+  * Static (always run, no vLLM needed): the file parses, registers under
+    ``apertus``, and covers BOTH serving modes -- streaming and non-streaming.
+  * Live (``pytest.importorskip("vllm")``): load the plugin, instantiate it
+    against this repo's tokenizer, and parse a canned reasoning string. These
+    run only where vLLM is installed (the serving image / a dev box); they
+    skip cleanly in a tokenizer-only environment.
 """
 
 import ast
@@ -19,7 +21,6 @@ import pytest
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _PARSER_DIR = os.path.join(_ROOT, "parsers", "vllm")
-TOOL_PARSER = os.path.join(_PARSER_DIR, "apertus_tool_parser.py")
 REASONING_PARSER = os.path.join(_PARSER_DIR, "apertus_reasoning_parser.py")
 
 
@@ -32,22 +33,16 @@ def _src(path: str) -> str:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("path", [TOOL_PARSER, REASONING_PARSER], ids=os.path.basename)
+@pytest.mark.parametrize("path", [REASONING_PARSER], ids=os.path.basename)
 def test_parser_file_is_valid_python(path):
     ast.parse(_src(path))
 
 
-@pytest.mark.parametrize("path", [TOOL_PARSER, REASONING_PARSER], ids=os.path.basename)
+@pytest.mark.parametrize("path", [REASONING_PARSER], ids=os.path.basename)
 def test_parser_registers_as_apertus(path):
     assert 'register_module("apertus")' in _src(path), (
         "parser must self-register under the name 'apertus'"
     )
-
-
-def test_tool_parser_covers_streaming_and_non_streaming():
-    src = _src(TOOL_PARSER)
-    assert "def extract_tool_calls(" in src, "missing non-streaming method"
-    assert "def extract_tool_calls_streaming(" in src, "missing streaming method"
 
 
 def test_reasoning_parser_covers_streaming_and_non_streaming():
@@ -103,21 +98,6 @@ def test_reasoning_parser_splits_deliberation(tokenizer):
     # Both modes present.
     assert callable(parser.extract_reasoning)
     assert callable(parser.extract_reasoning_streaming)
-
-
-def test_tool_parser_parses_tool_call(tokenizer):
-    mod = _load(TOOL_PARSER, "apertus_tool_parser")
-    parser = mod.ApertusToolParser(tokenizer)
-
-    out = 'Sure. <|tools_prefix|>[{"get_weather": {"city": "Paris"}}]<|tools_suffix|>'
-    info = parser.extract_tool_calls(out, None)
-    assert info.tools_called
-    assert info.tool_calls[0].function.name == "get_weather"
-    assert json.loads(info.tool_calls[0].function.arguments) == {"city": "Paris"}
-
-    # Both modes present.
-    assert callable(parser.extract_tool_calls)
-    assert callable(parser.extract_tool_calls_streaming)
 
 
 # --------------------------------------------------------------------------- #
