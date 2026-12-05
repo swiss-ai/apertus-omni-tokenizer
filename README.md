@@ -113,7 +113,7 @@ apertus-omni-tokenizer/
 │   └── Apertus_2_instruct.md5
 ├── docs/
 │   └── omnimodal_config.md         # omnimodal_config contract, both allocation schemes
-├── parsers/vllm/                   # vLLM tool and reasoning parsers for Apertus 1.x
+├── parsers/vllm/                   # vLLM reasoning parser for Apertus 1.x (tool parser: built into vLLM)
 └── tests/
     ├── test_registry.py            # pins, byte-exact rebuilds, re-saves, manifests
     ├── test_save.py                # save_tokenizer_files modes
