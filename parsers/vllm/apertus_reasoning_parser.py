@@ -2,49 +2,49 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """vLLM reasoning parser for Apertus models.
 
-Apertus wraps its inner reasoning ("Deliberation") in ``<|inner_prefix|>`` and
-``<|inner_suffix|>`` (ids 32/33 in the Apertus 1.5 tokenizer, whose normalizer
-also rewrites the text ``<think>``/``</think>`` to those ids). ``<think>`` and
-``</think>`` never delimit reasoning, not even in a tokenizer that has them as
+Apertus wraps its inner reasoning ("Deliberation") in `<|inner_prefix|>` and
+`<|inner_suffix|>` (ids 32/33 in the Apertus 1.5 tokenizer, whose normalizer
+also rewrites the text `<think>`/`</think>` to those ids). `<think>` and
+`</think>` never delimit reasoning, not even in a tokenizer that has them as
 tokens of their own (Apertus 1, at ids 32/33).
 
 Tool calls inside thinking (swiss-ai/apertus-program#1134). Apertus 1.5 calls
 tools inside its thinking: a reply that calls a tool ends with
-``<|tools_prefix|>[...]<|tools_suffix|>`` and has no reasoning-end token. The
-text before ``<|tools_prefix|>`` is reasoning and the call is content, so the
-tool parser sees it (problem 4 of the issue). In streaming, ``<|tools_prefix|>``
+`<|tools_prefix|>[...]<|tools_suffix|>` and has no reasoning-end token. The
+text before `<|tools_prefix|>` is reasoning and the call is content, so the
+tool parser sees it (problem 4 of the issue). In streaming, `<|tools_prefix|>`
 ends the reasoning phase like the end token does.
 
-Forced tool calls. With ``tool_choice`` "required" or a named tool, vLLM
+Forced tool calls. With `tool_choice` "required" or a named tool, vLLM
 constrains the output to JSON once reasoning has ended and reads the content
-back as JSON, without the tool parser. The model writes ``<|tools_prefix|>``
+back as JSON, without the tool parser. The model writes `<|tools_prefix|>`
 first (that is what ends reasoning here), so for these requests
-``extract_reasoning`` returns the JSON alone, without
-``<|tools_prefix|>``/``<|tools_suffix|>``. Otherwise "required" returns no call
+`extract_reasoning` returns the JSON alone, without
+`<|tools_prefix|>`/`<|tools_suffix|>`. Otherwise "required" returns no call
 and a named call gets the marker in its arguments. Non-streaming only: the
-streaming methods do not get the request, and ``adjust_request`` runs on another
+streaming methods do not get the request, and `adjust_request` runs on another
 parser instance (the renderer's), so a streamed named call still carries the
 marker in its arguments.
 
 Independent of the chat template. A template may leave the thinking section open
-at the end of the prompt (``enable_thinking`` in the patched 1.5 template) or not
+at the end of the prompt (`enable_thinking` in the patched 1.5 template) or not
 (the released template). The parser never guesses this from the request; it uses
 the prompt token ids, which vLLM hands to reasoning parsers through
-``set_prompt_token_ids`` (both modes, recent vLLM) and
-``adjust_initial_state_from_prompt`` (streaming). Where vLLM provides neither,
+`set_prompt_token_ids` (both modes, recent vLLM) and
+`adjust_initial_state_from_prompt` (streaming). Where vLLM provides neither,
 output without reasoning tokens is content: a thought may then show up as
-content, but an answer or a call is never hidden in ``reasoning``. So the parser
+content, but an answer or a call is never hidden in `reasoning`. So the parser
 and the template can be rolled out in either order.
 
 Both serving modes are covered:
-  * non-streaming -> ``extract_reasoning``
-  * streaming     -> ``extract_reasoning_streaming`` (token-id based, so it is
-    unaffected by ``skip_special_tokens``)
+  * non-streaming -> `extract_reasoning`
+  * streaming     -> `extract_reasoning_streaming` (token-id based, so it is
+    unaffected by `skip_special_tokens`)
 
 The non-streaming string split needs the delimiters to survive detokenization;
 the tokenizer builder registers them as *non-special* so they do under the
-default ``skip_special_tokens=true`` (apertus-omni-tokenizer #5, fixed via
-``mark_tokens_non_special``).
+default `skip_special_tokens=true` (apertus-omni-tokenizer #5, fixed via
+`mark_tokens_non_special`).
 
 Based on the parser by Imanol Schlag in swiss-ai/apertus-tool-use-thinking-demo.
 
@@ -53,6 +53,8 @@ Load with::
     --reasoning-parser apertus \
     --reasoning-parser-plugin /path/to/apertus_reasoning_parser.py
 """
+
+from typing import TYPE_CHECKING
 
 from vllm.reasoning import ReasoningParserManager
 from vllm.reasoning.basic_parsers import BaseThinkingReasoningParser
@@ -65,6 +67,10 @@ except ImportError:
         from vllm.entrypoints.openai.engine.protocol import DeltaMessage
     except ImportError:
         from vllm.entrypoints.openai.protocol import DeltaMessage
+
+if TYPE_CHECKING:
+    from vllm.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
+    from vllm.entrypoints.openai.responses.protocol import ResponsesRequest
 
 INNER_PREFIX, INNER_SUFFIX = "<|inner_prefix|>", "<|inner_suffix|>"
 TOOLS_PREFIX = "<|tools_prefix|>"
@@ -81,11 +87,13 @@ TURN_MARKERS = (
 
 
 def _get(message, key):
-    return message.get(key) if isinstance(message, dict) else getattr(message, key, None)
+    return (
+        message.get(key) if isinstance(message, dict) else getattr(message, key, None)
+    )
 
 
 def _forced_tool_call(request) -> bool:
-    """``tool_choice`` is "required" or names a tool. vLLM then constrains the
+    """`tool_choice` is "required" or names a tool. vLLM then constrains the
     output to JSON and reads the content back as JSON, not through the tool
     parser, so the content must be the JSON alone."""
     choice = _get(request, "tool_choice")
@@ -93,7 +101,7 @@ def _forced_tool_call(request) -> bool:
 
 
 def _call_json(content: str | None) -> str | None:
-    """The JSON of a forced call: everything from ``<|tools_prefix|>`` on,
+    """The JSON of a forced call: everything from `<|tools_prefix|>` on,
     without the call markers. Text before the marker is dropped -- vLLM
     discards the content of a forced call anyway, but the arguments must be
     the JSON alone. Marker-free content passes through unchanged."""
@@ -112,7 +120,7 @@ def _after_tool(request) -> bool:
 @ReasoningParserManager.register_module("apertus")
 class ApertusReasoningParser(BaseThinkingReasoningParser):
     """Reasoning parser for the Apertus deliberation block, delimited by
-    ``<|inner_prefix|>``/``<|inner_suffix|>`` (chat-template-agnostic, see the
+    `<|inner_prefix|>`/`<|inner_suffix|>` (chat-template-agnostic, see the
     module docstring)."""
 
     def __init__(self, tokenizer, *args, **kwargs):
@@ -155,10 +163,10 @@ class ApertusReasoningParser(BaseThinkingReasoningParser):
         """Reasoning has ended only after a reasoning end token. After a turn
         boundary the reply may still open a thinking section of its own, so the
         stream starts undecided: text is content until a reasoning start appears
-        (see ``extract_reasoning_streaming``), and ``<|tools_prefix|>`` hands
+        (see `extract_reasoning_streaming`), and `<|tools_prefix|>` hands
         the rest to the tool parser. Exception: when the request has thinking
         off, a turn boundary counts as ended, so structured output
-        (``tool_choice`` required/named, ``response_format``) applies from the
+        (`tool_choice` required/named, `response_format`) applies from the
         first token."""
         marker = self._last_marker(input_ids)
         return marker == "closed" or (self.thinking_off and marker == "turn")
@@ -197,7 +205,9 @@ class ApertusReasoningParser(BaseThinkingReasoningParser):
             return None, model_output
         # A reasoning end without a start: the template opened the section and
         # vLLM did not pass the prompt (older vLLM); text before it is reasoning.
-        text = model_output.partition(start)[2] if start in model_output else model_output
+        text = (
+            model_output.partition(start)[2] if start in model_output else model_output
+        )
         if end in text:
             reasoning, _, content = text.partition(end)
             return reasoning or None, content or None
@@ -243,7 +253,11 @@ class ApertusReasoningParser(BaseThinkingReasoningParser):
             or self.start_token_id in previous_token_ids
             or self.start_token_id in delta_token_ids
         ) and self.end_token_id not in previous_token_ids
-        if in_thinking and self.end_token_id not in delta_token_ids and TOOLS_PREFIX in delta_text:
+        if (
+            in_thinking
+            and self.end_token_id not in delta_token_ids
+            and TOOLS_PREFIX in delta_text
+        ):
             head, _, tail = delta_text.partition(TOOLS_PREFIX)
             head = head.replace(self.start_token, "")
             return DeltaMessage(reasoning=head or None, content=TOOLS_PREFIX + tail)
